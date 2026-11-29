@@ -1,8 +1,8 @@
-"""Market cycle V0.4: native 4h causal entry/exit research, no orders."""
+"""Market cycle V0.4.1: native 4h causal entry/exit research, no orders."""
 import csv,io,math,statistics,threading,time
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from urllib.parse import parse_qs
-VERSION="BITHUMB MARKET CYCLE V0.4"
+VERSION="BITHUMB MARKET CYCLE V0.4.1"
 DAY=86400;HOUR=3600;FEE=.0004
 LOCK=threading.Lock()
 STATE=dict(status="idle",phase="대기",done=0,total=0,summary=[],trades=[],coverage=[],errors=[])
@@ -123,7 +123,8 @@ def replay(tl,member,coins,btc,step,start,cut,iso):
         sig={"C":original,"D":early,"E":original,"F":early}
         for method,ok in sig.items():
             if ok:events.append(dict(record_type="signal",unit_minutes=step//60,method=method,ts=t,time=iso(t),up_bar_pct=z["up_bar_pct"],above_ma5_pct=z["above_ma5_pct"],btc_ret_bar=z["btc_ret_bar"]))
-        z.update(weak_prior24=weak,signal_A=sig["A"],signal_B=sig["B"],signal_C=sig["C"])
+        z.update(weak_prior24=weak)
+        z.update({"signal_"+method:ok for method,ok in sig.items()})
     for method in LABELS:
         hold=None;members=[];entry_z=None;seq=0
         for t in range(start,cut+1,step):
@@ -246,7 +247,7 @@ def run(ctx,mode,days):
                     btc_win_pct=100*sum(v>0 for v in vv)/len(vv) if vv else None))
         rows=[settings]+quality+summary+monthly+trades+events+timeline+coverage+errors
         fields=list(dict.fromkeys(k for r in rows for k in r));b=io.StringIO();w=csv.DictWriter(b,fieldnames=fields);w.writeheader();w.writerows(rows)
-        name="BITHUMB_MARKET_CYCLE_V0_4_"+str(days)+"D_"+mode.upper()+"_"+now().astimezone(ctx["KST"]).strftime("%Y%m%d%H%M")+".csv"
+        name="BITHUMB_MARKET_CYCLE_V0_4_1_"+str(days)+"D_"+mode.upper()+"_"+now().astimezone(ctx["KST"]).strftime("%Y%m%d%H%M")+".csv"
         patch(status="done",phase="완료",summary=summary,quality=quality,monthly=monthly,trades=trades,coverage=coverage,errors=errors,error_count=len(errors),csv_bytes=("\ufeff"+b.getvalue()).encode(),csv_name=name,elapsed_seconds=round(time.monotonic()-begin,1))
     except Exception as e:patch(status="error",phase="실패",errors=[dict(error=str(e))],error_count=1)
 def start(ctx,mode,days):
@@ -254,9 +255,9 @@ def start(ctx,mode,days):
         if STATE["status"]=="running":return False
         STATE.clear();STATE.update(status="running",phase="준비",done=0,total=0,summary=[],trades=[],coverage=[],errors=[],error_count=0,scan_id=str(time.time_ns()))
     threading.Thread(target=run,args=(ctx,mode,days),daemon=True).start();return True
-HTML=r"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BITHUMB MARKET CYCLE V0.4</title><style>
+HTML=r"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BITHUMB MARKET CYCLE V0.4.1</title><style>
 *{box-sizing:border-box}[hidden]{display:none!important}body{max-width:880px;margin:auto;padding:14px;background:#f5f8f7;color:#172a23;font:14px/1.6 system-ui}section{background:white;border:1px solid #d7e3dd;border-radius:12px;margin:12px 0;padding:14px}h1{font-size:23px}h2{font-size:17px}small{display:block;color:#53645d}button,a,select{font:inherit;border:1px solid #a8bfb3;border-radius:8px;padding:10px;background:white;color:#176345;text-decoration:none;display:inline-block;margin:4px 0}button{background:#176345;color:white;width:100%}button:disabled{opacity:.5}progress{width:100%}pre{white-space:pre-wrap;color:#b33b39}.scroll{overflow:auto}table{border-collapse:collapse;white-space:nowrap;width:100%;font-size:12px}td,th{padding:7px;border-bottom:1px solid #ddd;text-align:right}td:first-child,th:first-child{text-align:left}</style>
-<h1>BITHUMB MARKET CYCLE V0.4</h1><small>시장 진입·종료 리플레이 · 4시간봉 전용 · 실제 주문 없음</small><a href="/live29">← 통합 LIVE</a> <a href="/marketcycle03">V0.3 비교 연구</a>
+<h1>BITHUMB MARKET CYCLE V0.4.1</h1><small>시장 진입·종료 리플레이 · 4시간봉 전용 · 실제 주문 없음</small><a href="/live29">← 통합 LIVE</a> <a href="/marketcycle03">V0.3 비교 연구</a>
 <section><label>기간 <select id="days"><option value="30">30일</option><option value="90">90일</option><option value="180">180일</option><option value="365">365일</option></select></label> <label>대상 <select id="mode"><option value="sample">80종목</option><option value="all">전체 KRW 알트</option></select></label><button id="go">시장 진입·종료 검증 시작</button><p id="estimate"></p><p id="phase">대기</p><progress id="bar" max="1" value="0"></progress><p id="info"></p><pre id="errors"></pre><details><summary>연구 기준</summary><small>4시간봉 원본만 수집. V0.3과 동일한 핵심 6봉 및 시장 유효율(적격 80%, 선택 종목 60%). BTC·스테이블 제외, 14일 이전 완료봉 확인. 직전 24시간 MA5 위 종목 30% 이하 관측 필요. C: 직전 봉 상승 종목·MA5 위 종목 각각 70% 이상, 현재 봉 각각 60% 이상, 두 봉 모두 BTC 상승. D: 현재 봉 두 비율 각각 70% 이상 및 직전 대비 각각 10%p 이상 증가, BTC 상승. E는 C 진입, F는 D 진입에 조기 종료 적용. 기본 종료: MA5 위 50% 미만 또는 상승 종목 35% 미만과 BTC 하락, 데이터 부족, 최대 48h. 조기 종료: 상승 종목 50% 미만·MA5 위 비율 감소·BTC 하락 동시 발생 또는 MA5 위 비율 15%p 이상 감소·하향 돌파 15% 이상. 완료봉 신호 다음 봉 시가 프록시. 왕복 0.08%, 슬리피지 0. 같은 시점 재진입 없음. 미청산 제외. 알트 동일 비중 바스켓은 모든 구성 종목 가격 확보 시만 계산. 현재 상장 종목만 조사하므로 생존 편향 가능. 모두 잠정 연구 조건.</small></details></section>
 <section><h2>데이터 품질</h2><div class="scroll"><table id="quality"></table></div><small>연구기간 기준 핵심 유효 시점, 유효율 및 원본 누락 복구. 참고 지표의 분모는 CSV에 별도 기록.</small></section><section><h2>전략별 비교</h2><div class="scroll"><table id="summary"></table></div><small>BTC 복리: 유효 종료 사례만 순차 곱, 미확인·미청산 제외. 알트 최저는 동시 종가 기준이며 장중 최저 아님. 전체 CSV에는 모든 진입·종료와 시장 지표 포함.</small><a id="csv" hidden>전체 CSV 받기</a></section><section><h2>월별 비교</h2><small>진입 월 기준으로 종료 성과 귀속. 월 경계를 넘긴 거래 포함. 월별 독립 재시작 아님.</small><div class="scroll"><table id="monthly"></table></div></section><section><h2>진입·종료 사례</h2><label>방식 <select id="method"><option>C</option><option>D</option><option>E</option><option>F</option></select></label><div class="scroll"><table id="trades"></table></div></section>
 <script>
