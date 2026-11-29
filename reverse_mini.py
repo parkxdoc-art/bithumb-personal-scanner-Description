@@ -3374,6 +3374,7 @@ import market_cycle03
 import market_cycle04
 import market_cycle05
 import scalp_reverse01
+import scalp_reverse02
 
 class Handler(BaseHTTPRequestHandler):
     def send(self,body,ctype="application/json; charset=utf-8",status=200,filename=None):
@@ -3386,6 +3387,7 @@ class Handler(BaseHTTPRequestHandler):
     def js(self,data,status=200):self.send(json.dumps(data,ensure_ascii=False,allow_nan=False),status=status)
     def do_POST(self):
         u=urlparse(self.path)
+        if scalp_reverse02.handle(self,u,globals(),post=True):return
         if scalp_reverse01.handle(self,u,globals(),post=True):return
         if market_cycle05.handle(self,u,globals(),post=True):return
         if market_cycle04.handle(self,u,globals(),post=True):return
@@ -3467,6 +3469,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.js({"started":start_job(days,threshold,today)})
     def do_GET(self):
         u=urlparse(self.path); p=u.path
+        if scalp_reverse02.handle(self,u,globals()):return
         if scalp_reverse01.handle(self,u,globals()):return
         if market_cycle05.handle(self,u,globals()):return
         if market_cycle04.handle(self,u,globals()):return
