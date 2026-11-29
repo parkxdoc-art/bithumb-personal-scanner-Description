@@ -74,7 +74,8 @@ def outcome(raw,t,cut):
         z.update(first4=result,first4_net=v)
     return z
 def evaluate(m,start,cut,anchor,btc,ctx):
-    by,cov=collect(m,240,cut,start-16*D-S,ctx,repair_limit=0)
+    cut4=(cut-anchor)//S*S+anchor
+    by,cov=collect(m,240,cut4,start-16*D-S,ctx,repair_limit=0)
     c=dict(record_type="coverage",market=m,**cov,setup_hours=0,hour_bars=0,confirm_unknown=0,raw_buy=0,episodes=0)
     if not by:return [],c
     oldest=min(by);possible=[]
