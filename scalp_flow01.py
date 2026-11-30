@@ -65,7 +65,7 @@ def outcome(by,t,h):
     return z
 def analyze(m,by,btc,start,cut,minimum,ctx):
     cv=dict(record_type="coverage_signal",market=m,eligible=0,past_complete=0,liquid=0,signal_anchors=0,confirmation_missing=0,**{f:0 for f in FACTORS})
-    events=[];signals=[];oldest=min(by,default=cut);last={f:-10**12 for f in FACTORS}
+    events=[];signals=[];pending=[];oldest=min(by,default=cut);last={f:-10**12 for f in FACTORS}
     # Shared observation range reserves 1h confirmation and 4h outcome.
     for t in range(start,cut-20*S+1,S):
         if oldest>t-14*D:continue
@@ -83,13 +83,17 @@ def analyze(m,by,btc,start,cut,minimum,ctx):
         if entry is not None:
             selected.append(("T",entry))
             if z["VQ"]:selected.append(("VQT",entry))
-        emitted=[]
-        for f,e in selected:
-            if e-last[f]<16*S:continue
-            last[f]=e;cv[f]+=1;emitted.append(f)
-            for h in HORIZONS:
-                events.append(dict(z,record_type="event",market=m,ts=t,time=ctx["iso"](t),entry_ts=e,entry_time=ctx["iso"](e),factor=f,horizon=h,**outcome(by,e,h)))
-        if emitted:signals.append(dict(z,record_type="signal",market=m,ts=t,time=ctx["iso"](t),confirmation=confirm,confirmation_ts=entry,selected="|".join(emitted)))
+        detail=dict(z,record_type="signal",market=m,ts=t,time=ctx["iso"](t),confirmation=confirm,confirmation_ts=entry,selected="")
+        signals.append(detail)
+        for f,e in selected:pending.append((e,t,f,z,detail))
+    # Delayed retest confirmations must be processed by actual entry time, not parent time.
+    for e,t,f,z,detail in sorted(pending,key=lambda a:(a[0],a[1],a[2])):
+        if e-last[f]<16*S:continue
+        last[f]=e;cv[f]+=1
+        detail["selected"]+=("|" if detail["selected"] else "")+f
+        for h in HORIZONS:
+            events.append(dict(z,record_type="event",market=m,ts=t,time=ctx["iso"](t),entry_ts=e,entry_time=ctx["iso"](e),factor=f,horizon=h,**outcome(by,e,h)))
+    signals=[r for r in signals if r["selected"]]
     return cv,events,signals
 def summarize(events,start,cut):
     out=[];mid=(start+cut)//2
@@ -106,7 +110,7 @@ def universe(ctx):
 def finish(ctx,meta,summary,rows,details,coverage,errors):
     allrows=[meta]+summary+rows+details+coverage+errors
     fields=list(dict.fromkeys(k for r in allrows for k in r));buf=io.StringIO();w=csv.DictWriter(buf,fieldnames=fields);w.writeheader();w.writerows(allrows)
-    name="BITHUMB_SCALP_FLOW_V0_1_LIGHT_"+meta["mode"].upper()+"_"+ctx["now"]().astimezone(ctx["KST"]).strftime("%Y%m%d%H%M")+".csv"
+    name="BITHUMB_SCALP_FLOW_V0_1_LIGHT_"+meta["mode"].upper()+"_"+(str(meta["days"])+"D_"+str(meta["universe"])+"M_"+meta["period"].upper()+"_" if meta["mode"]=="research" else "")+ctx["now"]().astimezone(ctx["KST"]).strftime("%Y%m%d%H%M")+".csv"
     patch(status="done",phase="완료",summary=summary,rows=rows if meta["mode"]=="live" else [],meta=meta,error_count=len(errors),errors=errors,csv_bytes=("\ufeff"+buf.getvalue()).encode(),csv_name=name,elapsed=meta["elapsed_seconds"])
 def run(ctx,mode,days,precision,size,minimum):
     begin=time.monotonic();errors=[];coverage=[]
