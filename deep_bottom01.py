@@ -1,11 +1,11 @@
-"""DEEP BOTTOM V0.1 LIGHT: 60 calendar days drawdown, bottom score event study."""
+"""DEEP BOTTOM V0.1.1 LIGHT: 60 calendar days drawdown, bottom score event study."""
 import csv,io,math,statistics,threading,time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from urllib.parse import parse_qs
 from market_cycle03 import collect
 from datetime import datetime
-VERSION="BITHUMB DEEP BOTTOM V0.1 LIGHT"
+VERSION="BITHUMB DEEP BOTTOM V0.1.1 LIGHT"
 D=86400
 HORIZONS=(4,24,72,168)
 FACTORS={"BASE":"0~2점 기준군","WATCH":"3점 WATCH","STRONG":"4점 STRONG WATCH","BUY":"5~7점 BUY 후보","EMA":"BUY 이후 EMA200 돌파"}
@@ -55,7 +55,7 @@ def analyze(coins,btc,markets,start,cut,ctx,unit,minimum):
     coverage=[];events=[];details=[]
     for m,by in coins.items():
         if not by:continue
-        keys=sorted(k for k in by if k%step==0 and k<cut)
+        keys=sorted(k for k in by if (cut-k)%step==0 and k<cut)
         if not keys:continue
         high=deque();low=deque();i60=i14=0;last={f:-10**15 for f in FACTORS}
         last_buy=None;prev_k=None;prev_price=None;ema200=None;seed=[];run_n=0
@@ -149,7 +149,11 @@ def run(ctx,days,mode,precision,unit,minimum):
     begin=time.monotonic()
     try:
         ref=int(datetime(2026,11,30,0,0,tzinfo=ctx["KST"]).timestamp())
-        step=unit*60;ref=(ref//step)*step
+        step=unit*60
+        # Bithumb 4h candles are anchored at KST midnight (UTC offset 3h mod 4h).
+        # Daily candles are UTC midnight; hourly candles are whole UTC hours.
+        offset=3*3600 if unit==240 else 0
+        ref=((ref-offset)//step)*step+offset
         cut=ref-90*D if precision=="holdout" else ref;start=cut-days*D
         warm=max(65*D,220*step)
         markets=sorted({r["market"] for r in ctx["api"]("market/all") if r["market"].startswith("KRW-") and r["market"][4:] not in ctx["STABLE"] and r["market"]!="KRW-BTC"})
@@ -168,11 +172,11 @@ def run(ctx,days,mode,precision,unit,minimum):
                 with LOCK:STATE["done"]+=1;STATE["error_count"]=len(errors)
         patch(phase="60일 고점 대비 하락 및 바닥점수 검증")
         cvt,tl,details=analyze(coins,btc,markets,start,cut,ctx,unit,minimum);summary=summarize(tl,start,cut)
-        meta=dict(record_type="settings",version=VERSION,days=days,mode=mode,period=precision,universe=len(markets),total_universe=total,start=ctx["iso"](start),end=ctx["iso"](cut),raw_signals=sum(r["eligible"] for r in cvt),selected_signals=sum(r["history60_ok"] for r in cvt),deep_count=sum(r["deep"] for r in cvt),near_bottom_count=sum(r["near_bottom"] for r in cvt),unit_minutes=unit,turnover_min=minimum,signal_anchors=sum(r["signal_anchors"] for r in cvt),elapsed_seconds=round(time.monotonic()-begin,1),
-            notes="Strict 60 calendar day high and 14 calendar day low from complete actual selected-TF bars, missing bars excluded (not filled); 60d observed history. Close <=60% of trailing60d high and <=105% of trailing14d low. Score: any RSI14<=30 last3 calendar days; RSI rising vs previous bar; max volume ratio >=2 vs prior20 bar mean in last3d; three strictly rising lows; prior close and low below contemporaneous BB20 lower within last3d then current close back above lower; MACD histogram strictly rising across 4 values (3 increases); OBV signed volume previous3 nonpositive and latest3 positive. Rolling RSI/MACD computed on 40+3d bars. Grades mutually exclusive per signal: 0-2 baseline, 3 WATCH, 4 STRONG, >=5 BUY. Per-market per-grade 7d cooldown, higher grade may occur sooner. EMA200 seeded on 200 contiguous bars, reset at gap; first crossing within 7d of emitted BUY is separate delayed comparison, origin score/depth retained, no future information used. 4h/24h/72h/168h holding; daily omits 4h. All signal anchors end at cut minus7d to allow common horizon; no SL/TP, zero slippage, fee proxies 0.08/0.50%. Overlap across grades/coins; not portfolio. Current listing survivorship, strict coverage may exclude illiquid markets. Top5% trim is diagnostic. Fixed reused historical periods; no guarantee of bottom or profits. No orders")
+        meta=dict(record_type="settings",version=VERSION,days=days,mode=mode,period=precision,universe=len(markets),total_universe=total,start=ctx["iso"](start),end=ctx["iso"](cut),raw_signals=sum(r["eligible"] for r in cvt),selected_signals=sum(r["history60_ok"] for r in cvt),deep_count=sum(r["deep"] for r in cvt),near_bottom_count=sum(r["near_bottom"] for r in cvt),unit_minutes=unit,grid_offset_seconds=offset,turnover_min=minimum,signal_anchors=sum(r["signal_anchors"] for r in cvt),elapsed_seconds=round(time.monotonic()-begin,1),
+            notes="V0.1.1: correct Bithumb 4h KST midnight grid and use cut-relative candle alignment for collection, repairs and analysis. Strict 60 calendar day high and 14 calendar day low from complete actual selected-TF bars, missing bars excluded (not filled); 60d observed history. Close <=60% of trailing60d high and <=105% of trailing14d low. Score: any RSI14<=30 last3 calendar days; RSI rising vs previous bar; max volume ratio >=2 vs prior20 bar mean in last3d; three strictly rising lows; prior close and low below contemporaneous BB20 lower within last3d then current close back above lower; MACD histogram strictly rising across 4 values (3 increases); OBV signed volume previous3 nonpositive and latest3 positive. Rolling RSI/MACD computed on 40+3d bars. Grades mutually exclusive per signal: 0-2 baseline, 3 WATCH, 4 STRONG, >=5 BUY. Per-market per-grade 7d cooldown, higher grade may occur sooner. EMA200 seeded on 200 contiguous bars, reset at gap; first crossing within 7d of emitted BUY is separate delayed comparison, origin score/depth retained, no future information used. 4h/24h/72h/168h holding; daily omits 4h. All signal anchors end at cut minus7d to allow common horizon; no SL/TP, zero slippage, fee proxies 0.08/0.50%. Overlap across grades/coins; not portfolio. Current listing survivorship, strict coverage may exclude illiquid markets. Top5% trim is diagnostic. Fixed reused historical periods; no guarantee of bottom or profits. No orders")
         allrows=[meta]+summary+cvt+tl+details+coverage+errors
         fields=list(dict.fromkeys(k for r in allrows for k in r));buf=io.StringIO();w=csv.DictWriter(buf,fieldnames=fields);w.writeheader();w.writerows(allrows)
-        name="BITHUMB_DEEP_BOTTOM_V0_1_LIGHT_"+str(days)+"D_"+str(unit)+"M_"+mode.upper()+"_"+precision.upper()+"_"+ctx["now"]().astimezone(ctx["KST"]).strftime("%Y%m%d%H%M")+".csv"
+        name="BITHUMB_DEEP_BOTTOM_V0_1_1_LIGHT_"+str(days)+"D_"+str(unit)+"M_"+mode.upper()+"_"+precision.upper()+"_"+ctx["now"]().astimezone(ctx["KST"]).strftime("%Y%m%d%H%M")+".csv"
         patch(status="done",phase="완료",summary=summary,meta=meta,errors=errors,error_count=len(errors),csv_bytes=("\ufeff"+buf.getvalue()).encode(),csv_name=name,elapsed=round(time.monotonic()-begin,1))
     except Exception as e:patch(status="error",phase="실패",errors=[dict(error=repr(e))],error_count=1)
 def start(ctx,days,mode,precision,unit,minimum):
@@ -180,10 +184,10 @@ def start(ctx,days,mode,precision,unit,minimum):
         if STATE["status"]=="running":return False
         STATE.clear();STATE.update(status="running",phase="준비",done=0,total=0,summary=[],errors=[],error_count=0,scan_id=str(time.time_ns()))
     threading.Thread(target=run,args=(ctx,days,mode,precision,unit,minimum),daemon=True).start();return True
-HTML=r"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BITHUMB DEEP BOTTOM V0.1 LIGHT</title><style>
+HTML=r"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BITHUMB DEEP BOTTOM V0.1.1 LIGHT</title><style>
 *{box-sizing:border-box}[hidden]{display:none!important}body{max-width:900px;margin:auto;padding:14px;background:#f5f8f7;color:#172a23;font:14px/1.6 system-ui}section{background:white;border:1px solid #d7e3dd;border-radius:12px;margin:12px 0;padding:14px}h1{font-size:23px}h2{font-size:17px}small{display:block;color:#53645d}button,a,select{font:inherit;border:1px solid #a8bfb3;border-radius:8px;padding:10px;background:white;color:#176345;text-decoration:none;display:inline-block;margin:4px 0}button{background:#176345;color:white;width:100%}button:disabled{opacity:.5}progress{width:100%}pre{white-space:pre-wrap;color:#b33b39}.scroll{overflow:auto}table{border-collapse:collapse;white-space:nowrap;width:100%;font-size:12px}td,th{padding:7px;border-bottom:1px solid #ddd;text-align:right}td:first-child,th:first-child{text-align:left}</style>
-<h1>BITHUMB DEEP BOTTOM V0.1 LIGHT</h1><small>60일 고점 대비 -40% 이하 · 14일 저점 +5% 이내 · 자동 주문 없음</small><a href="/live29">← 통합 LIVE</a>
-<section><label>시간봉 <select id="unit"><option value="60">1시간</option><option value="240" selected>4시간</option><option value="1440">일봉</option></select></label> <label>24h 거래대금 <select id="minimum"><option value="0" selected>없음</option><option value="50000000">5천만원</option><option value="100000000">1억원</option></select></label> <label>기간 <select id="days"><option value="30" selected>30일</option><option value="90">90일</option><option value="180">180일</option><option value="365">365일</option></select></label> <label>대상 <select id="mode"><option value="sample">80종목</option><option value="all" selected>전체 KRW 알트</option></select></label> <label>기간 구분 <select id="precision"><option value="holdout">이전 (9/1 이전)</option><option value="recent">최근 (11/30 이전)</option></select></label><button id="go">극저점 검증 시작</button><p id="phase">대기</p><progress id="bar" max="1" value="0"></progress><p id="info"></p><pre id="errors"></pre><small>필수: 60일 최고가 대비 -40% 이하, 14일 최저가 +5% 이내. 실제 연속봉 60일 확보 필수. RSI 과매도·상승, 거래량, 저점 상승, 볼밴 복귀, MACD, OBV 7점. 3 WATCH / 4 STRONG / 5~7 BUY 후보. 등급별 7일 중복 제한. 기간 말 7일은 추적기간 확보용으로 제외.</small></section>
+<h1>BITHUMB DEEP BOTTOM V0.1.1 LIGHT</h1><small>60일 고점 대비 -40% 이하 · 14일 저점 +5% 이내 · 자동 주문 없음</small><a href="/live29">← 통합 LIVE</a>
+<section><label>시간봉 <select id="unit"><option value="60">1시간</option><option value="240" selected>4시간</option><option value="1440">일봉</option></select></label> <label>24h 거래대금 <select id="minimum"><option value="0" selected>없음</option><option value="50000000">5천만원</option><option value="100000000">1억원</option></select></label> <label>기간 <select id="days"><option value="30" selected>30일</option><option value="90">90일</option><option value="180">180일</option><option value="365">365일</option></select></label> <label>대상 <select id="mode"><option value="sample">80종목</option><option value="all" selected>전체 KRW 알트</option></select></label> <label>기간 구분 <select id="precision"><option value="holdout">이전 (9/1 이전)</option><option value="recent">최근 (11/30 이전)</option></select></label><button id="go">극저점 검증 시작</button><p id="phase">대기</p><progress id="bar" max="1" value="0"></progress><p id="info"></p><pre id="errors"></pre><small>필수: 60일 최고가 대비 -40% 이하, 14일 최저가 +5% 이내. 실제 연속봉 60일 확보 필수. V0.1.1: 4시간봉 시간 기준 수정. RSI 과매도·상승, 거래량, 저점 상승, 볼밴 복귀, MACD, OBV 7점. 3 WATCH / 4 STRONG / 5~7 BUY 후보. 등급별 7일 중복 제한. 기간 말 7일은 추적기간 확보용으로 제외.</small></section>
 <section><h2>등급 및 하락폭별 성과 비교</h2><label>구간 <select id="scope"><option>ALL</option><option>EARLY</option><option>LATE</option><option>UP</option><option>DOWN</option><option>40-50</option><option>50-60</option><option>60-70</option><option>70+</option></select></label> <label>경과 <select id="h"><option value="4">4시간</option><option value="24" selected>24시간</option><option value="72">3일</option><option value="168">7일</option></select></label><label>데이터 <select id="fee"><option value="COMPLETE">미래 봉 완전</option></select></label><div class="scroll"><table id="summary"></table></div><p id="groups"></p><small>0~2점은 비교군. WATCH/STRONG/BUY 후보는 서로 배타적 등급. EMA는 BUY 후보 이후 7일 이내 돌파 진입. 일봉은 4시간 결과 없음. 손절·익절 없음, 수수료 0.08/0.50%, 최고5% 제외는 사후 진단. 10/20/50% 도달은 장중 최고가 기준이며 확정 수익 아님.</small><a id="csv" hidden>전체 CSV 받기</a></section>
 <script>
 const $=x=>document.getElementById(x);let data=[],loaded=null,busy=false,starting=false;
