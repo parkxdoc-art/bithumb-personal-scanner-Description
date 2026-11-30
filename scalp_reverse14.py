@@ -1,0 +1,192 @@
+"""SCALP REVERSE V0.14 LIGHT: paired causal T415 candidate audit; no orders."""
+import csv,io,math,statistics,threading,time
+from concurrent.futures import ThreadPoolExecutor,as_completed
+from urllib.parse import parse_qs
+from market_cycle03 import collect,validmap,net,med
+from datetime import datetime
+from scalp_reverse09 import seq,exit_sim,metrics
+from scalp_reverse12 import snapshot_at as base_snapshot
+from bisect import bisect_left,bisect_right
+import zlib
+VERSION="BITHUMB SCALP REVERSE V0.14 LIGHT"
+H=3600;D=86400;S=14400
+LOCK=threading.Lock()
+STATE=dict(status="idle",phase="대기",done=0,total=0,summary=[],details=[],errors=[])
+RULES={"A":("5분 첫 양봉",5,0,0),"B":("5분 SMA5/12",5,5,12),"C":("5분 SMA7/20",5,7,20),"D":("15분 SMA5/12",15,5,12),"E":("15분 SMA7/20",15,7,20)}
+WAIT=4*H;HOLD=4*H;M=300
+def patch(**kw):
+    with LOCK:STATE.update(kw)
+def cross(by,t,step,short,long):
+    rr=seq(by,t,long+1,step)
+    if not rr:return None
+    cc=[r[4] for r in rr]
+    prev=statistics.fmean(cc[-short-1:-1])-statistics.fmean(cc[:-1])
+    curr=statistics.fmean(cc[-short:])-statistics.fmean(cc[-long:])
+    return prev,curr
+def aggregate15(by,t):
+    out={}
+    for k in range(t-6*H,t+8*H,900):
+        rr=seq(by,k+900,3,M)
+        if rr:out[k]=(k,rr[0][1],max(r[2] for r in rr),min(r[3] for r in rr),rr[-1][4],sum(r[5] for r in rr),sum(r[6] for r in rr))
+    return out
+def simulate(by,t,fee):
+    rr=seq(by,t+HOLD,HOLD//M,M)
+    if not rr:return {}
+    p=rr[0][1]
+    def ret(q):return 100*(q*(1-fee)/(p*(1+fee))-1)
+    for i,r in enumerate(rr):
+        op,hi,lo=[ret(q) for q in r[1:4]]
+        if op<=-.7:return dict(exit_net=op,exit_best=op,exit_reason="STOP_GAP",exit_min=i*5,ambiguous=False,entry_price=p)
+        if op>=2:return dict(exit_net=op,exit_best=op,exit_reason="TARGET_GAP",exit_min=i*5,ambiguous=False,entry_price=p)
+        if lo<=-.7 or hi>=2:
+            loss=lo<=-.7;hit=hi>=2
+            return dict(exit_net=-.7 if loss else 2.,exit_best=2. if hit else -.7,exit_reason="STOP" if loss else "TARGET",exit_min=(i+1)*5,ambiguous=loss and hit,entry_price=p)
+    v=ret(rr[-1][4]);return dict(exit_net=v,exit_best=v,exit_reason="TIME",exit_min=240,ambiguous=False,entry_price=p)
+def audit_market(m,start,cut,btc,ctx):
+    raw,cv=collect(m,60,cut,start-15*D,ctx,repair_limit=0)
+    cov=dict(record_type="coverage",market=m,**cv,watch_count=0,watch_unknown=0,history_unknown=0,fine_requests=0,fine_complete=0,fine_missing=0,fine_errors=0,censored=0)
+    rows=[]
+    if not raw:return rows,cov
+    oldest=min(raw);cool=0
+    for t in range(start,cut,H):
+        if oldest+H>t-14*D:cov["history_unknown"]+=1;continue
+        if t<cool:continue
+        # Same causal WATCH for all five rules; exploratory fixed thresholds.
+        v=base_snapshot(raw,btc,t)
+        keys=("bb_position","rsi14","macd_hist_pct","ret3h")
+        if any(v.get(k) is None for k in keys):cov["watch_unknown"]+=1;continue
+        if not (v["bb_position"]<=.25 and v["rsi14"]<=45 and v["macd_hist_pct"]<0 and v["ret3h"]<0):continue
+        cool=t+D;cov["watch_count"]+=1
+        base=dict(record_type="detail",market=m,ts=t,time=ctx["iso"](t),watch_price=raw[t-H][4],**{k:v[k] for k in keys})
+        if t+WAIT+HOLD>cut:
+            cov["censored"]+=1
+            rows.extend(dict(base,rule=k,status="censored") for k in RULES);continue
+        cov["fine_requests"]+=1
+        try:by=validmap(ctx["candles"](m,5,t+WAIT+HOLD,200),ctx)
+        except Exception as e:
+            cov["fine_errors"]+=1
+            rows.extend(dict(base,rule=k,status="data_error",error=repr(e)) for k in RULES);continue
+        # 6h warmup + 4h wait + 4h outcome, all 168 aligned 5m candles.
+        missing=sum(k not in by for k in range(t-6*H,t+8*H,M))
+        if missing:
+            cov["fine_missing"]+=1
+            rows.extend(dict(base,rule=k,status="data_missing",fine_missing_bars=missing) for k in RULES);continue
+        cov["fine_complete"]+=1
+        agg=aggregate15(by,t)
+        for rule,(label,unit,short,long) in RULES.items():
+            step=unit*60;tf=by if unit==5 else agg
+            z=dict(base,rule=rule,status="no_signal")
+            entry=None
+            for u in range(t+step,t+WAIT+1,step):
+                bar=tf[u-step]
+                if rule=="A":hit=bar[4]>bar[1]
+                else:
+                    prev,curr=cross(tf,u,step,short,long)
+                    hit=prev<=0 and curr>0
+                if hit:entry=u;break
+            if entry is not None:
+                z.update(status="ok",entry_ts=entry,entry_time=ctx["iso"](entry),delay_min=(entry-t)//60)
+                for fee,suf in ((.0004,""),(.0025,"_fee25")):
+                    z.update({k+suf:q for k,q in simulate(by,entry,fee).items()})
+                z["entry_vs_watch_pct"]=100*(z["entry_price"]/base["watch_price"]-1)
+                if rule!="A":
+                    z["dead_cross_60m"]=False
+                    for u in range(entry+step,entry+H+1,step):
+                        prev,curr=cross(tf,u,step,short,long)
+                        if prev>=0 and curr<0:z["dead_cross_60m"]=True;break
+            rows.append(z)
+    return rows,cov
+def summarize(rows,start,cut):
+    out=[];split=start+(cut-start)//2
+    for scope in ("ALL","EARLY","LATE"):
+        pool=[r for r in rows if scope=="ALL" or (r["ts"]<split)==(scope=="EARLY")]
+        bas={(r["market"],r["ts"]):r for r in pool if r["rule"]=="A"}
+        for rule,(label,unit,short,long) in RULES.items():
+            rr=[r for r in pool if r["rule"]==rule]
+            complete=[r for r in rr if r["status"] in ("ok","no_signal")]
+            entered=[r for r in complete if r["status"]=="ok"]
+            for fee,suf in ((.04,""),(.25,"_fee25")):
+                mm=metrics(entered,suf)
+                paired=[(r,bas[(r["market"],r["ts"])]) for r in entered if bas[(r["market"],r["ts"])]["status"]=="ok"]
+                av=[r.get("exit_net"+suf,0.) for r in complete]
+                stoprun=longest=0
+                for r in sorted(entered,key=lambda q:(q["entry_ts"]+q["exit_min"+suf]*60,q["market"])):
+                    stoprun=stoprun+1 if r["exit_reason"+suf].startswith("STOP") else 0
+                    longest=max(longest,stoprun)
+                out.append(dict(record_type="summary",scope=scope,rule=rule,label=label,fee_per_side_pct=fee,watch=len(rr),complete_watch=len(complete),unknown_watch=len(rr)-len(complete),no_signal=len(complete)-len(entered),**mm,
+                    mean_per_watch=statistics.fmean(av) if av else None,paired_n=len(paired),paired_delta=statistics.fmean(r["exit_net"+suf]-a["exit_net"+suf] for r,a in paired) if paired else None,
+                    missed_A_target=sum(r["status"]=="no_signal" and bas[(r["market"],r["ts"])].get("exit_reason"+suf,"").startswith("TARGET") for r in complete),
+                    median_delay=med([r["delay_min"] for r in entered]),median_entry_vs_watch=med([r["entry_vs_watch_pct"] for r in entered]),dead_cross_60m=sum(r.get("dead_cross_60m",False) for r in entered) if rule!="A" else None,max_consecutive_stops=longest))
+    return out
+def run(ctx,days,mode,precision):
+    begin=time.monotonic()
+    try:
+        ref=int(datetime(2026,11,30,0,0,tzinfo=ctx["KST"]).timestamp())
+        cut=ref-90*D if precision=="holdout" else ref;start=cut-days*D
+        markets=sorted({r["market"] for r in ctx["api"]("market/all") if r["market"].startswith("KRW-") and r["market"][4:] not in ctx["STABLE"] and r["market"]!="KRW-BTC"})
+        total=len(markets)
+        if mode=="sample" and total>80:markets=[markets[i*total//80] for i in range(80)]
+        if not markets:raise ValueError("시장 목록 없음")
+        patch(phase="1h WATCH → 후보별 5m 수집 및 비교",total=len(markets),universe=len(markets),days=days,mode=mode)
+        rows=[];coverage=[];errors=[]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs={pool.submit(audit_market,m,start,cut,{},ctx):m for m in markets}
+            for f in as_completed(jobs):
+                m=jobs[f]
+                try:rr,cc=f.result();rows.extend(rr);coverage.append(cc)
+                except Exception as e:errors.append(dict(record_type="error",market=m,error=repr(e)))
+                with LOCK:STATE["done"]+=1;STATE["error_count"]=len(errors);STATE["watch_count"]=sum(q["watch_count"] for q in coverage);STATE["fine_complete"]=sum(q["fine_complete"] for q in coverage)
+        patch(phase="동일 WATCH 비교 집계")
+        rows.sort(key=lambda r:(r["ts"],r["market"],r["rule"]));summary=summarize(rows,start,cut)
+        meta=dict(record_type="settings",version=VERSION,days=days,mode=mode,period=precision,universe=len(markets),total_universe=total,start=ctx["iso"](start),end=ctx["iso"](cut),
+            raw_signals=sum(r["watch_count"] for r in coverage),selected_signals=sum(r["fine_complete"] for r in coverage),elapsed_seconds=round(time.monotonic()-begin,1),
+            notes="Fixed exploratory WATCH on closed 1h: BB20 position <=0.25, RSI14<=45, MACD histogram negative, 3h return negative; V0.12 48h indicator seed. 24h same-market WATCH cooldown, 14d observed history. Five rules: A first positive 5m candle, B/C 5m SMA5/12 and 7/20, D/E same on aggregated 15m; fresh cross prev<=0,current>0, only bars closing after WATCH, wait <=4h, entry at next 5m open. Common 168 consecutive 5m bars from WATCH-6h to +8h required; gaps/errors/censored explicit, no interpolation. Same 5m exit simulation +2/-0.7 net, 4h from entry; 0.04/0.25 per side separately; same-bar stop first, best alternative recorded. Mean per complete WATCH includes zero for no signal; unknown excluded; paired delta only both enter; missed A target when other has no signal. Dead cross within 60m of entry irrespective of exit; stop streak ordered by estimated exit time, overlapping trades, not account results. Current listings, no slippage/tick rounding, no orders. Prior periods not independent of research.")
+        allrows=[meta]+summary+rows+coverage+errors
+        fields=list(dict.fromkeys(k for r in allrows for k in r));buf=io.StringIO();w=csv.DictWriter(buf,fieldnames=fields);w.writeheader();w.writerows(allrows)
+        name="BITHUMB_SCALP_REVERSE_V0_14_LIGHT_"+str(days)+"D_"+mode.upper()+"_"+precision.upper()+"_"+ctx["now"]().astimezone(ctx["KST"]).strftime("%Y%m%d%H%M")+".csv"
+        patch(status="done",phase="완료",summary=summary,meta=meta,errors=errors,error_count=len(errors),csv_bytes=("\ufeff"+buf.getvalue()).encode(),csv_name=name,elapsed=round(time.monotonic()-begin,1))
+    except Exception as e:patch(status="error",phase="실패",errors=[dict(error=repr(e))],error_count=1)
+def start(ctx,days,mode,precision):
+    with LOCK:
+        if STATE["status"]=="running":return False
+        STATE.clear();STATE.update(status="running",phase="준비",done=0,total=0,summary=[],errors=[],error_count=0,scan_id=str(time.time_ns()))
+    threading.Thread(target=run,args=(ctx,days,mode,precision),daemon=True).start();return True
+HTML=r"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BITHUMB SCALP REVERSE V0.14 LIGHT</title><style>
+*{box-sizing:border-box}[hidden]{display:none!important}body{max-width:900px;margin:auto;padding:14px;background:#f5f8f7;color:#172a23;font:14px/1.6 system-ui}section{background:white;border:1px solid #d7e3dd;border-radius:12px;margin:12px 0;padding:14px}h1{font-size:23px}h2{font-size:17px}small{display:block;color:#53645d}button,a,select{font:inherit;border:1px solid #a8bfb3;border-radius:8px;padding:10px;background:white;color:#176345;text-decoration:none;display:inline-block;margin:4px 0}button{background:#176345;color:white;width:100%}button:disabled{opacity:.5}progress{width:100%}pre{white-space:pre-wrap;color:#b33b39}.scroll{overflow:auto}table{border-collapse:collapse;white-space:nowrap;width:100%;font-size:12px}td,th{padding:7px;border-bottom:1px solid #ddd;text-align:right}td:first-child,th:first-child{text-align:left}</style>
+<h1>BITHUMB SCALP REVERSE V0.14 LIGHT</h1><small>WATCH 공통 · 5가지 진입 타이밍 · 자동 주문 없음</small><a href="/live29">← 통합 LIVE</a>
+<section><label>기간 <select id="days"><option value="15" selected>15일</option><option value="30">30일</option><option value="90">90일</option></select></label> <label>대상 <select id="mode"><option value="sample">80종목</option><option value="all">전체 KRW 알트</option></select></label> <label>검증 구간 <select id="precision"><option value="holdout">이전 (9/1 이전)</option><option value="recent">최근 (11/30 이전)</option></select></label><button id="go">골든크로스 비교 시작</button><p id="phase">대기</p><progress id="bar" max="1" value="0"></progress><p id="info"></p><pre id="errors"></pre><small>1h WATCH: BB 위치 25% 이하, RSI 45 이하, MACD 히스토그램 음수, 3h 하락. 24h 중복 제한. 4h 이내 첫 5분 양봉 또는 5/12·7/20 SMA 신규 교차(5/15분). 진입 후 4h, 순익절 +2%, 순손절 -0.7%. 후보당 5분봉 한 번 조회, 15분봉 합성. 공통 168봉 완전한 경우만 비교.</small></section>
+<section><h2>진입 방식 비교</h2><label>구간 <select id="scope"><option>ALL</option><option>EARLY</option><option>LATE</option></select></label><select id="h" hidden><option>summary</option></select><label>편도 수수료 <select id="fee"><option value="0.04">0.04%</option><option value="0.25">0.25%</option></select></label><div class="scroll"><table id="summary"></table></div><p id="groups"></p><small>WATCH당 평균은 미진입 0%, 데이터 누락 제외. 짝 차이는 A와 둘 다 진입한 경우. 놓친 A 익절은 미진입 사례. 연속 손절은 청산 순서 기준, 계좌 검증 아님. 5분 동봉 손절 우선. 전체 CSV에 누락/미진입 포함.</small><a id="csv" hidden>전체 CSV 받기</a></section>
+<script>
+const $=x=>document.getElementById(x);let data=[],loaded=null,busy=false,starting=false;
+const f=v=>typeof v==='number'&&Number.isFinite(v)?v.toFixed(2):'—';
+function table(id,heads,rows){let h=$(id);h.replaceChildren();for(let [i,r] of [heads,...rows].entries()){let tr=document.createElement('tr');for(let v of r){let c=document.createElement(i?'td':'th');c.textContent=v??'—';tr.append(c)}h.append(tr)}}
+function draw(){let s=$('scope').value,fee=Number($('fee').value);let rs=data.filter(r=>r.scope===s&&r.fee_per_side_pct===fee);$('groups').textContent=rs.length?'WATCH '+rs[0].watch+' · 공통 유효 '+rs[0].complete_watch+' · 누락 '+rs[0].unknown_watch:'';table('summary',['방식','진입','미진입','평균%','WATCH당%','승률%','PF','익절','손절','동봉','진입지연(분)','A 대비 짝 차이%p','짝 수','놓친 A 익절','1h 데드크로스','연속 손절'],rs.map(r=>[r.rule+' '+r.label,r.valid,r.no_signal,f(r.mean_net),f(r.mean_per_watch),f(r.win_pct),f(r.profit_factor),r.target_count,r.stop_count,r.ambiguous,f(r.median_delay),f(r.paired_delta),r.paired_n,r.missed_A_target,r.dead_cross_60m,r.max_consecutive_stops]))}
+$('scope').onchange=$('fee').onchange=draw;
+function opts(){$('mode').options[1].disabled=$('days').value==='90';if($('mode').options[1].disabled)$('mode').value='sample'}
+$('days').onchange=opts;opts();
+async function poll(){if(busy||starting)return;busy=true;try{let r=await fetch('/scalpreverse14/status',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);let s=await r.json();$('go').disabled=$('days').disabled=$('mode').disabled=$('precision').disabled=s.status==='running';$('phase').textContent=s.phase+' '+s.done+'/'+s.total;$('bar').max=Math.max(1,s.total);$('bar').value=s.done;$('info').textContent=s.universe?'대상 '+s.universe+' · 오류 '+(s.error_count||0)+' · '+(s.elapsed??'—')+'초':'';$('errors').textContent=(s.error_preview||[]).map(e=>(e.market||'')+' '+e.error).join('\n');if(s.status==='done'&&loaded!==s.scan_id){let rr=await fetch('/scalpreverse14/results',{cache:'no-store'});if(!rr.ok)throw Error('결과 HTTP '+rr.status);let d=await rr.json();if(d.scan_id!==s.scan_id)return;loaded=s.scan_id;data=d.summary;draw();$('csv').href='/scalpreverse14/csv?scan_id='+encodeURIComponent(loaded);$('csv').hidden=false;$('info').textContent+=' · '+d.meta.start+' ~ '+d.meta.end+' · WATCH '+d.meta.raw_signals+' · 유효 '+d.meta.selected_signals}}catch(e){$('phase').textContent='연결 오류: '+e.message}finally{busy=false}}
+$('go').onclick=async()=>{if(starting||busy)return;starting=true;$('go').disabled=true;try{let r=await fetch('/scalpreverse14/start?mode='+$('mode').value+'&days='+$('days').value+'&precision='+$('precision').value,{method:'POST'});if(!r.ok||!(await r.json()).started)throw Error('검색 실행 중');loaded=null;$('csv').hidden=true;$('summary').replaceChildren()}catch(e){$('phase').textContent=e.message}finally{starting=false;poll()}};poll();setInterval(poll,2000);
+</script></html>"""
+def handle(h,u,ctx,post=False):
+    p=u.path
+    if not(p=="/scalpreverse14" or p.startswith("/scalpreverse14/")):return False
+    q=parse_qs(u.query)
+    if post and p=="/scalpreverse14/start":
+        mode=q.get("mode",["sample"])[0];days=q.get("days",["30"])[0];precision=q.get("precision",["holdout"])[0]
+        if precision not in ("holdout","recent") or mode not in ("all","sample") or days not in ("15","30","90") or (days=="90" and mode=="all"):h.js({"error":"invalid options"},400)
+        else:h.js({"started":start(ctx,int(days),mode,precision)})
+    elif not post and p=="/scalpreverse14":h.send(HTML,"text/html; charset=utf-8")
+    elif not post and p=="/scalpreverse14/status":
+        with LOCK:
+            d={k:v for k,v in STATE.items() if k not in ("summary","details","errors","csv_bytes","meta")};d["error_preview"]=STATE["errors"][:8]
+        h.js(d)
+    elif not post and p=="/scalpreverse14/results":
+        with LOCK:d=dict(scan_id=STATE.get("scan_id"),summary=STATE["summary"],meta=STATE.get("meta",{}))
+        h.js(d)
+    elif not post and p=="/scalpreverse14/csv":
+        with LOCK:
+            ok=STATE["status"]=="done" and q.get("scan_id",[""])[0]==STATE.get("scan_id");b=STATE.get("csv_bytes");name=STATE.get("csv_name")
+        if not ok or not b:h.js({"error":"scan again"},409)
+        else:h.send(b,"text/csv; charset=utf-8",filename=name)
+    else:h.js({"error":"not found"},404)
+    return True
