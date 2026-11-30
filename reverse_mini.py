@@ -3388,6 +3388,7 @@ import scalp_reverse12
 import scalp_reverse13
 import scalp_reverse14
 import scalp_reverse141
+import relative_strength01
 
 class Handler(BaseHTTPRequestHandler):
     def send(self,body,ctype="application/json; charset=utf-8",status=200,filename=None):
@@ -3400,6 +3401,7 @@ class Handler(BaseHTTPRequestHandler):
     def js(self,data,status=200):self.send(json.dumps(data,ensure_ascii=False,allow_nan=False),status=status)
     def do_POST(self):
         u=urlparse(self.path)
+        if relative_strength01.handle(self,u,globals(),post=True):return
         if scalp_reverse141.handle(self,u,globals(),post=True):return
         if scalp_reverse14.handle(self,u,globals(),post=True):return
         if scalp_reverse13.handle(self,u,globals(),post=True):return
@@ -3495,6 +3497,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.js({"started":start_job(days,threshold,today)})
     def do_GET(self):
         u=urlparse(self.path); p=u.path
+        if relative_strength01.handle(self,u,globals()):return
         if scalp_reverse141.handle(self,u,globals()):return
         if scalp_reverse14.handle(self,u,globals()):return
         if scalp_reverse13.handle(self,u,globals()):return
