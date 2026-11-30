@@ -3571,10 +3571,10 @@ class Handler(BaseHTTPRequestHandler):
             page=page.replace("<strong>매집형</strong><span>매집 탐지</span>","<strong>매집형</strong><span>V2.1 · 7일 추적</span>",1)
             page=page.replace("$('pickWhale').onclick=()=>pickStrategy('whale');","$('pickWhale').onclick=()=>{if(!$('pickWhale').disabled)location.href='/whalelive20';};",1)
             if p=="/live32":
-                page=page.replace("BITHUMB V3.1.1 LIVE","BITHUMB V3.2.2 LIVE")
+                page=page.replace("BITHUMB V3.1.1 LIVE","BITHUMB V3.2.3 LIVE")
                 page=page.replace("실시간 코인 스캐너 · 저점 / 단타 / 매집 V2.1","실시간 코인 스캐너 · 최저점 / 저점 / 단타 / 매집",1)
                 page=page.replace("grid-template-columns:repeat(3,minmax(0,1fr))","grid-template-columns:repeat(2,minmax(0,1fr))",1)
-                page=page.replace('<div class="strategies">','<div class="strategies"><a class="strategy" href="/deepbottomlive01"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l5 7 4 7 4-5 5-8m-6 0h6v6"/></svg><strong>최저점 스캐너</strong><span>60일 -40% · 강화형 V0.2.1</span></a>',1)
+                page=page.replace('<div class="strategies">','<div class="strategies"><a class="strategy" href="/deepbottomlive01"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l5 7 4 7 4-5 5-8m-6 0h6v6"/></svg><strong>최저점 스캐너</strong><span>60일 -40% · 강화형 V0.2.2</span></a>',1)
                 page=page.replace("<strong>저점형</strong><span>일봉 스윙</span>","<strong>저점 스캐너</strong><span>일봉 스윙</span>",1)
                 page=page.replace("<strong>단타형</strong><span>4시간봉 돌파</span>","<strong>단타 스캐너</strong><span>4시간봉 돌파</span>",1)
                 page=page.replace("<strong>매집형</strong><span>V2.1 · 7일 추적</span>","<strong>매집 스캐너</strong><span>V2.1 · 7일 추적</span>",1)
