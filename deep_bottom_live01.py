@@ -1,10 +1,10 @@
-"""DEEP BOTTOM LIVE V0.2.1: closed 4h candles, research signals only."""
+"""DEEP BOTTOM LIVE V0.2.2: closed 4h candles, research signals only."""
 import csv,io,math,time,threading
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from urllib.parse import parse_qs
 from deep_bottom01 import score_flags,pct,seq
 from market_cycle03 import collect
-VERSION="BITHUMB DEEP BOTTOM LIVE V0.2.1"
+VERSION="BITHUMB DEEP BOTTOM LIVE V0.2.2"
 STEP=14400
 D=86400
 LOCK=threading.Lock()
@@ -37,7 +37,7 @@ def daily_filter(rows,daycut,ctx):
     if d1 is None or d3 is None or audit is None:return {},"daily_history_missing"
     z=dict(down_days20=down,vol_ratio_d1=d1,vol_ratio_d3=d3,day_open=rr[-1][1],previous_day_close=rr[-2][4],**audit)
     if audit["lookback_spike_excluded"]:return z,"spike_excluded"
-    if not (d1>=2 and d1>=2*d3 and d1>d3):return z,"daily_volume_fail"
+    if not (d1>=1.5 and d1>=1.5*d3 and d1>d3):return z,"daily_volume_fail"
     return z,"pass"
 def run(ctx,minimum):
     begin=time.monotonic();errors=[];coverage=[];hits=[]
@@ -133,10 +133,10 @@ def run(ctx,minimum):
         finalat=int(now().timestamp())
         if hits and ((finalat-dayanchor)//D*D+dayanchor!=daycut or finalat//3600*3600!=hcut):raise RuntimeError("일봉/1시간봉 경계 변경: 다시 검색")
         results.sort(key=lambda r:(r["grade"]!="BUY 후보",-r["score"],r["drawdown60_pct"],r["market"]))
-        meta=dict(record_type="settings",version=VERSION,signal_time=iso(cut),unit_minutes=240,universe=len(markets),valid_markets=sum(r["status"] not in ("history60_missing","error") for r in coverage),minimum=minimum,elapsed_seconds=round(time.monotonic()-begin,1),notes="V0.2.1: no 20d downtrend/slope/lower-high/lower-low filter; no minimum declining-day count (down_days20 recorded for reference only); D1 volume/preceding20 mean >=2 and >=2*D3 equivalent ratio, strictly greater than D3; exclude intraday +30% in previous20 days and today based on open or previous close; score4 WATCH, score5+ STRONG, score5+ and latest completed hourly SMA5 upward price cross BUY candidate; quote missing/outside depth range or spike excluded, daily current bar is observed snapshot; new combination unvalidated, no orders.")
+        meta=dict(record_type="settings",version=VERSION,signal_time=iso(cut),unit_minutes=240,universe=len(markets),valid_markets=sum(r["status"] not in ("history60_missing","error") for r in coverage),minimum=minimum,elapsed_seconds=round(time.monotonic()-begin,1),notes="V0.2.2: no 20d downtrend/slope/lower-high/lower-low filter; no minimum declining-day count (down_days20 recorded for reference only); D1 volume/preceding20 mean >=1.5 and >=1.5*D3 equivalent ratio, strictly greater than D3; exclude intraday +30% in previous20 days and today based on open or previous close; score4 WATCH, score5+ STRONG, score5+ and latest completed hourly SMA5 upward price cross BUY candidate; quote missing/outside depth range or spike excluded, daily current bar is observed snapshot; new combination unvalidated, no orders.")
         allrows=[meta]+results+coverage+audits+quote_audit+errors
         fields=list(dict.fromkeys(k for r in allrows for k in r));buf=io.StringIO();w=csv.DictWriter(buf,fieldnames=fields);w.writeheader();w.writerows(allrows)
-        filename="BITHUMB_DEEP_BOTTOM_LIVE_V0_2_1_"+now().astimezone(ctx["KST"]).strftime("%Y%m%d%H%M")+".csv"
+        filename="BITHUMB_DEEP_BOTTOM_LIVE_V0_2_2_"+now().astimezone(ctx["KST"]).strftime("%Y%m%d%H%M")+".csv"
         patch(status="done",phase="완료",rows=results,coverage=coverage,errors=errors,error_count=len(errors),elapsed_seconds=meta["elapsed_seconds"],csv_bytes=("\ufeff"+buf.getvalue()).encode(),csv_name=filename)
     except Exception as e:patch(status="error",phase="실패",errors=errors+[dict(error=str(e))],error_count=len(errors)+1)
 def start(ctx,minimum):
@@ -144,10 +144,10 @@ def start(ctx,minimum):
         if STATE["status"]=="running":return False
         STATE.clear();STATE.update(status="running",phase="준비",scan_id=str(time.time_ns()),done=0,total=0,rows=[],errors=[],coverage=[],error_count=0)
     threading.Thread(target=run,args=(ctx,minimum),daemon=True).start();return True
-HTML=r"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BITHUMB DEEP BOTTOM LIVE V0.2.1</title><style>
+HTML=r"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BITHUMB DEEP BOTTOM LIVE V0.2.2</title><style>
 *{box-sizing:border-box}[hidden]{display:none!important}body{max-width:820px;margin:auto;padding:16px;background:#f6f8f7;color:#192421;font:15px/1.55 system-ui}section,article{background:white;border:1px solid #e0e7e3;border-radius:14px;padding:14px;margin:10px 0}h1{font-size:24px;margin:8px 0}h2,h3{font-size:18px;margin:0 0 8px}button,a,select{font:inherit;border:1px solid #dce4df;border-radius:10px;padding:11px;background:white;color:#16734e;text-decoration:none;display:inline-block;margin:4px 0}#go{display:block;width:100%;background:#16734e;color:white;font-weight:bold}button:disabled{opacity:.5}small{display:block;color:#64716b}progress{width:100%;accent-color:#16734e}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#b33b39}.line{display:flex;justify-content:space-between;gap:8px;margin:6px 0}.line b{text-align:right}.bars{display:flex;gap:4px;margin:9px 0}.bars i{flex:1;height:9px;border-radius:4px;background:#dce4df}.bars .yes{background:#16734e}.buy{color:#16734e}.watch{color:#9a6400}.warn{color:#b33b39}summary{cursor:pointer}nav{display:flex;gap:8px;flex-wrap:wrap}</style>
-<h1>최저점 스캐너</h1><small>BITHUMB DEEP BOTTOM LIVE V0.2.1 · 완료 4시간봉 · 연구용</small><nav><a href="/live32">← 통합 스캐너</a><a href="/deepbottom01">과거 검증</a></nav>
-<section><label>24시간 거래대금 <select id="minimum"><option value="0">제한 없음</option><option value="50000000">5천만원</option><option value="100000000">1억원</option></select></label><button id="go">전체 KRW 최저점 검색</button><p id="phase">대기</p><progress id="bar" max="1" value="0"></progress><p id="audit"></p><pre id="errors"></pre><small>60일 실제 연속 4시간봉 360개 필수. 완료봉 종가가 60일 최고가 대비 -40% 이하, 14일 최저가 대비 +5% 이내. 20일 하락 추세 및 하락일 수 제한 없음. 전일 거래량 직전20일 평균 2배 이상 및 D-3 거래량 비율의 2배 이상, 최근20일 및 당일 +30% 급등 제외. 4점 WATCH / 5~7점 STRONG WATCH / 5~7점 + 완료 1시간봉 SMA5 상향 돌파 BUY 후보. 현재가 미확인 및 필수 범위 이탈은 제외. 최근 하락장 검증 손실이 컸으며 실제 최저점·반등을 보장하지 않음. 검색 시점 가격은 실제 체결가 아님. 자동 주문 없음.</small></section>
+<h1>최저점 스캐너</h1><small>BITHUMB DEEP BOTTOM LIVE V0.2.2 · 완료 4시간봉 · 연구용</small><nav><a href="/live32">← 통합 스캐너</a><a href="/deepbottom01">과거 검증</a></nav>
+<section><label>24시간 거래대금 <select id="minimum"><option value="0">제한 없음</option><option value="50000000">5천만원</option><option value="100000000">1억원</option></select></label><button id="go">전체 KRW 최저점 검색</button><p id="phase">대기</p><progress id="bar" max="1" value="0"></progress><p id="audit"></p><pre id="errors"></pre><small>60일 실제 연속 4시간봉 360개 필수. 완료봉 종가가 60일 최고가 대비 -40% 이하, 14일 최저가 대비 +5% 이내. 20일 하락 추세 및 하락일 수 제한 없음. 전일 거래량 직전20일 평균 1.5배 이상 및 D-3 거래량 비율의 1.5배 이상 (고정), 최근20일 및 당일 +30% 급등 제외. 4점 WATCH / 5~7점 STRONG WATCH / 5~7점 + 완료 1시간봉 SMA5 상향 돌파 BUY 후보. 현재가 미확인 및 필수 범위 이탈은 제외. 최근 하락장 검증 손실이 컸으며 실제 최저점·반등을 보장하지 않음. 검색 시점 가격은 실제 체결가 아님. 자동 주문 없음.</small></section>
 <section><h2>검색 결과</h2><label>등급 <select id="grade"><option value="all">전체 후보</option><option>BUY 후보</option><option>STRONG WATCH</option><option>WATCH</option></select></label> <a id="csv" hidden>통합 CSV 받기</a><p id="count"></p><div id="results">검색 전</div></section>
 <script>
 const $=x=>document.getElementById(x),keys=['rsi_oversold','rsi_rising','volume_surge','higher_lows','bb_reentry','macd_improve','obv_turn'],labels=['최근 3일 RSI 30 이하','RSI 상승','최근 3일 거래량 2배 이상','3봉 연속 저점 상승','볼밴 하단 이탈 후 복귀','MACD 히스토그램 3회 연속 개선','OBV 상승 전환'];let rows=[],loaded=null,busy=false,starting=false;
