@@ -55,7 +55,7 @@ def classify(m,daily,hourly,quarter,btc15,t,ctx):
     # Strict actual 15m sequence for indicators and turnover.
     qby={r[0]:r for r in qrows};q=consecutive(qby,t,M15,4)
     if not q:return None,"15m_gap"
-    hby={r[0]:r for r in hrows};h=consecutive(hby,t,H,6)
+    hby={r[0]:r for r in hrows};hcut=(t//H)*H;h=consecutive(hby,hcut,H,6)
     if not h:return None,"1h_gap"
     p=q[-1][4]
     turnover=sum(r[6] for r in consecutive(qby,t,M15,96) or [])
