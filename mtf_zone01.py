@@ -150,7 +150,7 @@ def run(ctx,days,size,fee):
                     coverage.append(dict(market=m,daily_bars=len(d),hour_bars=len(h),quarter_bars=len(q),daily_status=dc.get("status"),hour_status=hc.get("status"),quarter_status=qc.get("status")))
                     db={r[0]:r for r in d};hb={r[0]:r for r in h};qb={r[0]:r for r in q}
                     # Evaluate every 15m close in the requested window; one signal per market per 4h.
-                    for t in range(start,cut-16*HORIZONS[-1]*M15,M15):
+                    for t in range(start,cut-(HORIZONS[-1]*H+M15),M15):
                         if t<cool.get(m,0):continue
                         z,why=classify(m,d,h,q,btc15,t,ctx)
                         if not z:continue
