@@ -2,6 +2,7 @@
 import csv,io,math,statistics,threading,time
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from urllib.parse import parse_qs
+from market_cycle03 import collect
 
 VERSION="BITHUMB MTF ZONE V0.1"
 D=86400; H=3600; M15=900
@@ -134,12 +135,12 @@ def run(ctx,days,size,fee):
         if size<total:markets=[markets[i*total//size] for i in range(size)]
         start=cut-days*D;warm=start-130*D
         patch(phase="BTC 기준봉 및 데이터 수집",done=0,total=len(markets),universe=len(markets),cut=ctx["iso"](cut),start=ctx["iso"](start))
-        btc15,_=ctx["collect"]("KRW-BTC",15,cut,start-30*D,ctx,repair_limit=2)
+        btc15,_=collect("KRW-BTC",15,cut,start-30*D,ctx,repair_limit=2)
         trades=[];cool={}
         def fetch(m):
-            d,dc=ctx["collect"](m,1440,cut,warm,ctx,repair_limit=1)
-            h,hc=ctx["collect"](m,60,cut,start-3*D,ctx,repair_limit=2)
-            q,qc=ctx["collect"](m,15,cut,start-2*D,ctx,repair_limit=4)
+            d,dc=collect(m,1440,cut,warm,ctx,repair_limit=1)
+            h,hc=collect(m,60,cut,start-3*D,ctx,repair_limit=2)
+            q,qc=collect(m,15,cut,start-2*D,ctx,repair_limit=4)
             return d,h,q,dc,hc,qc
         with ThreadPoolExecutor(max_workers=3) as pool:
             jobs={pool.submit(fetch,m):m for m in markets}
