@@ -139,8 +139,11 @@ def run(ctx,days,size,fee):
         trades=[];cool={}
         def fetch(m):
             d,dc=collect(m,1440,cut,warm,ctx,repair_limit=1)
-            h,hc=collect(m,60,cut,start-3*D,ctx,repair_limit=2)
-            q,qc=collect(m,15,cut,start-2*D,ctx,repair_limit=4)
+            # Fetch the FULL requested backtest window, plus indicator warm-up.
+            # The previous build fetched only a few days, leaving most historical
+            # timestamps without 1h/15m candles and producing misleading gaps.
+            h,hc=collect(m,60,cut,start-8*H,ctx,repair_limit=2)
+            q,qc=collect(m,15,cut,start-26*H,ctx,repair_limit=4)
             return d,h,q,dc,hc,qc
         with ThreadPoolExecutor(max_workers=3) as pool:
             jobs={pool.submit(fetch,m):m for m in markets}
