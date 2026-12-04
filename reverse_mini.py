@@ -3410,7 +3410,9 @@ class Handler(BaseHTTPRequestHandler):
     def js(self,data,status=200):self.send(json.dumps(data,ensure_ascii=False,allow_nan=False),status=status)
     def do_POST(self):
         u=urlparse(self.path)
-        if mtf_zone01.handle(self,u,globals(),post=True):return
+        if u.path.startswith("/mtfzone01"):
+            mtf_zone01.handle(self,u,globals(),post=True)
+            return
         if scalp_pre02.handle(self,u,globals(),post=True):return
         if scalp_flow01.handle(self,u,globals(),post=True):return
         if deep_bottom_live01.handle(self,u,globals(),post=True):return
@@ -3515,7 +3517,9 @@ class Handler(BaseHTTPRequestHandler):
         return self.js({"started":start_job(days,threshold,today)})
     def do_GET(self):
         u=urlparse(self.path); p=u.path
-        if mtf_zone01.handle(self,u,globals()):return
+        if u.path.startswith("/mtfzone01"):
+            mtf_zone01.handle(self,u,globals())
+            return
         if scalp_pre02.handle(self,u,globals()):return
         if scalp_flow01.handle(self,u,globals()):return
         if deep_bottom_live01.handle(self,u,globals()):return
