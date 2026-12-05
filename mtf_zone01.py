@@ -166,7 +166,10 @@ def run(ctx,days,size,fee):
                         cool[m]=t+4*H
                 except Exception as e:
                     errors.append(dict(market=m,error=str(e)))
-                with LOCK:\n                    STATE["done"]+=1\n                    STATE["error_count"]=len(errors)\n                    STATE["errors"]=errors[-20:]
+                with LOCK:
+                    STATE["done"]+=1
+                    STATE["error_count"]=len(errors)
+                    STATE["errors"]=errors[-20:]
         trades.sort(key=lambda r:(r["signal_ts"],r["market"]))
         summary=summarize(trades)
         meta=dict(record_type="settings",version=VERSION,days=days,sample_size=size,total_universe=total,markets_scanned=len(markets),turnover_min_krw=TURNOVER_MIN,fee_oneway_pct=fee*100,entry="next 15m candle open after confirmed 15m close",zone="daily 3-left/3-right confirmed swing pivot; cluster within 0.8%; band +/-0.25%",hour_confirmation="support probe/recovery or resistance break/retest using completed 1h bars",entry_confirmation="completed 15m bullish candle; close location >=65%",cooldown_hours=4,zero_slippage=True,elapsed_seconds=round(time.monotonic()-begin,1),notes="Research event study only; no live orders. Daily pivots require 3 later completed daily candles; no future leakage. Incomplete outcome paths excluded per horizon. Current KRW market list causes survivorship bias. 3e8 KRW rolling 24h turnover required. Fees are scenario assumptions; no slippage or queue simulation.")
