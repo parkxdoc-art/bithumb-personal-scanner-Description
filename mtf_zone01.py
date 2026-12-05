@@ -214,10 +214,10 @@ def run(ctx,days,size,fee):
         trades.sort(key=lambda r:(r["signal_ts"],r["market"]))
         summary=summarize(trades)
         meta=dict(record_type="settings",version=VERSION,days=days,sample_size=size,total_universe=total,markets_scanned=len(markets),turnover_min_krw=TURNOVER_MIN,fee_oneway_pct=fee*100,entry="next 15m candle open after confirmed 15m close",zone="daily 3-left/3-right confirmed swing pivot; cluster within 0.8%; band +/-0.25%",hour_confirmation="support probe/recovery or resistance break/retest using completed 1h bars",entry_confirmation="completed 15m bullish candle; close location >=65%",cooldown_hours=4,zero_slippage=True,elapsed_seconds=round(time.monotonic()-begin,1),notes="Research event study only; no live orders. Daily pivots require 3 later completed daily candles; no future leakage. Incomplete outcome paths excluded per horizon. Current KRW market list causes survivorship bias. 3e8 KRW rolling 24h turnover required. Fees are scenario assumptions; no slippage or queue simulation.")
-        rows=[dict(record_type="trade",**r) for r in trades]
-        summary_rows=[dict(record_type="summary",**r) for r in summary]
-        cov=[dict(record_type="coverage",**r) for r in coverage]
-        errs=[dict(record_type="error",**r) for r in errors]
+        rows=[{"record_type":"trade",**r} for r in trades]
+        summary_rows=[{"record_type":"summary",**r} for r in summary]
+        cov=[{"record_type":"coverage",**r} for r in coverage]
+        errs=[{"record_type":"error",**r} for r in errors]
         allrows=[dict(record_type="settings",**meta)]+summary_rows+rows+cov+errs
         fields=list(dict.fromkeys(k for r in allrows for k in r))
         buf=io.StringIO();w=csv.DictWriter(buf,fieldnames=fields);w.writeheader();w.writerows(allrows)
