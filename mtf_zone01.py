@@ -2,7 +2,6 @@
 import csv,io,math,statistics,threading,time
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from urllib.parse import parse_qs
-from market_cycle03 import collect
 
 VERSION="BITHUMB MTF ZONE V0.1"
 D=86400; H=3600; M15=900
@@ -126,6 +125,48 @@ def summarize(trades):
             out.append(dict(group=kind,horizon_hours=h,trades=len(a),wins=sum(x>0 for x in vals),win_pct=100*sum(x>0 for x in vals)/len(vals) if vals else None,avg_net_pct=avg(vals),median_net_pct=statistics.median(vals) if vals else None,trim_top5_avg_pct=avg(trim),avg_mae_pct=avg([r["h"+str(h)+"_mae_pct"] for r in a]),avg_mfe_pct=avg([r["h"+str(h)+"_mfe_pct"] for r in a]),bracket_avg_net_pct=avg([r["h"+str(h)+"_bracket_net_pct"] for r in a]),stop_pct=100*sum(r["h"+str(h)+"_bracket_reason"].startswith("stop") for r in a)/len(a) if a else None))
     return out
 
+
+def collect_mtf(m,unit,cut,earliest,ctx,repair_limit=2):
+    """MTF-local candle collector; accepts either list rows or timestamp->row mappings."""
+    step=unit*60
+    pages=max(1,math.ceil((cut-earliest)/step/200))
+    def normalize(raw):
+        values=raw.values() if isinstance(raw,dict) else raw
+        out={}
+        for row in values:
+            if not isinstance(row,(list,tuple)):
+                raise TypeError("캔들 자료형 오류: "+type(row).__name__)
+            if len(row)<7:
+                raise ValueError("캔들 필드 부족: "+str(len(row)))
+            if ctx["r131valid"](row):
+                out[int(row[0])]=row
+        return out
+    raw=ctx["candles"](m,unit,cut,200,pages=pages)
+    by=normalize(raw)
+    missing_before=missing_after=repairs=0
+    repair_errors=[]
+    if by:
+        lo=max(earliest,min(by))
+        lo=cut-((cut-lo)//step)*step
+        missing=[t for t in range(lo,cut,step) if t not in by]
+        missing_before=len(missing)
+        pending=set(missing)
+        for _ in range(repair_limit):
+            if not pending: break
+            t=max(pending);end=min(cut,t+step)
+            try:
+                fixed=normalize(ctx["candles"](m,unit,end,200,latest=False))
+                by.update({k:r for k,r in fixed.items() if k<cut and (cut-k)%step==0})
+                repairs+=1
+            except Exception as e:
+                repair_errors.append(str(e))
+            pending={k for k in pending if k<end-200*step}
+        missing_after=sum(t not in by for t in range(lo,cut,step))
+    ordered=sorted(by.values(),key=lambda r:r[0])
+    return ordered,dict(bars=len(ordered),oldest_ts=min(by,default=None),missing_before=missing_before,
+                        missing_after=missing_after,repaired=max(0,missing_before-missing_after),
+                        repair_requests=repairs,repair_errors=" | ".join(repair_errors))
+
 def run(ctx,days,size,fee):
     begin=time.monotonic();errors=[];coverage=[]
     try:
@@ -135,15 +176,15 @@ def run(ctx,days,size,fee):
         if size<total:markets=[markets[i*total//size] for i in range(size)]
         start=cut-days*D;warm=start-130*D
         patch(phase="BTC 기준봉 및 데이터 수집",done=0,total=len(markets),universe=len(markets),cut=ctx["iso"](cut),start=ctx["iso"](start))
-        btc15,_=collect("KRW-BTC",15,cut,start-30*D,ctx,repair_limit=2)
+        btc15,_=collect_mtf("KRW-BTC",15,cut,start-30*D,ctx,repair_limit=2)
         trades=[];cool={}
         def fetch(m):
-            d,dc=collect(m,1440,cut,warm,ctx,repair_limit=1)
+            d,dc=collect_mtf(m,1440,cut,warm,ctx,repair_limit=1)
             # Fetch the FULL requested backtest window, plus indicator warm-up.
             # The previous build fetched only a few days, leaving most historical
             # timestamps without 1h/15m candles and producing misleading gaps.
-            h,hc=collect(m,60,cut,start-8*H,ctx,repair_limit=2)
-            q,qc=collect(m,15,cut,start-26*H,ctx,repair_limit=4)
+            h,hc=collect_mtf(m,60,cut,start-8*H,ctx,repair_limit=2)
+            q,qc=collect_mtf(m,15,cut,start-26*H,ctx,repair_limit=4)
             return d,h,q,dc,hc,qc
         with ThreadPoolExecutor(max_workers=3) as pool:
             jobs={pool.submit(fetch,m):m for m in markets}
