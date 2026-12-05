@@ -211,7 +211,7 @@ def handle(handler,u,ctx,post=False):
     if post:return False
     if p=="/mtfzone01":return handler.send(HTML,"text/html; charset=utf-8")
     if p=="/mtfzone01/status":
-        with LOCK:d={k:v for k,v in STATE.items() if k not in ("summary","trades","coverage","errors","csv_bytes")}
+        with LOCK:d={k:v for k,v in STATE.items() if k not in ("summary","trades","coverage","csv_bytes")}; d["errors"]=STATE.get("errors",[])[:20]
         return handler.js(d)
     if p=="/mtfzone01/results":
         q=parse_qs(u.query);scan=q.get("scan_id",[""])[0]
